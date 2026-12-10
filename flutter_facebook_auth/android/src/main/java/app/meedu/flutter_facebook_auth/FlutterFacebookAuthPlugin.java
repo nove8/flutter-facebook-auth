@@ -30,6 +30,7 @@ public class FlutterFacebookAuthPlugin implements FlutterPlugin, MethodCallHandl
     public void onAttachedToEngine(@NonNull FlutterPluginBinding flutterPluginBinding) {
         channel = new MethodChannel(flutterPluginBinding.getBinaryMessenger(), CHANNEL_NAME);
         channel.setMethodCallHandler(this);
+        facebookAuth.setApplicationContext(flutterPluginBinding.getApplicationContext());
     }
 
     @Override
@@ -67,6 +68,7 @@ public class FlutterFacebookAuthPlugin implements FlutterPlugin, MethodCallHandl
     @Override
     public void onDetachedFromEngine(@NonNull FlutterPluginBinding binding) {
         channel.setMethodCallHandler(null);
+        facebookAuth.setApplicationContext(null);
     }
 
     @Override

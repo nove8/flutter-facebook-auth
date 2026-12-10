@@ -5,12 +5,22 @@
 //  Created by Darwin Morocho on 11/10/20.
 //
 
+import FBSDKCoreKit
 import FBSDKLoginKit
 import Flutter
 import Foundation
 
 class FacebookAuth: NSObject {
-    let loginManager: LoginManager = .init()
+    /// Set when this plugin initializes the SDK: from
+    /// `application(_:didFinishLaunchingWithOptions:)` when
+    /// `FacebookAutoInitEnabled` is true, or from `login` otherwise.
+    /// `facebook_app_events` can initialize the same SDK without flipping this
+    /// flag. Until it is set, nothing here touches the SDK.
+    static var isSdkInitialized = false
+
+    /// Created on first `login`. `LoginManager()` reaches the SDK, which throws
+    /// in debug builds before initialization.
+    private lazy var loginManager = LoginManager()
     var pendingResult: FlutterResult? = nil
     private var mainWindow: UIWindow? {
         if let applicationWindow = UIApplication.shared.delegate?.window ?? nil {
@@ -49,7 +59,11 @@ class FacebookAuth: NSObject {
             )
             
         case "getAccessToken":
-            
+            guard Self.isSdkInitialized else {
+                result(nil)
+                return
+            }
+
             if let token = AccessToken.current, !token.isExpired {
                 let accessToken = getAccessToken(
                     accessToken: token,
@@ -69,18 +83,34 @@ class FacebookAuth: NSObject {
             }
             
         case "getUserData":
+            guard Self.isSdkInitialized else {
+                result(Self.sdkNotInitializedError())
+                return
+            }
             let fields = args?["fields"] as! String
             getUserData(fields: fields, flutterResult: result)
             
         case "logOut":
+            guard Self.isSdkInitialized else {
+                result(nil)
+                return
+            }
             loginManager.logOut()
             result(nil)
             
         case "updateAutoLogAppEventsEnabled":
+            guard Self.isSdkInitialized else {
+                result(Self.sdkNotInitializedError())
+                return
+            }
             let enabled = args?["enabled"] as! Bool
             updateAutoLogAppEventsEnabled(enabled: enabled, flutterResult: result)
             
         case "isAutoLogAppEventsEnabled":
+            guard Self.isSdkInitialized else {
+                result(Self.sdkNotInitializedError())
+                return
+            }
             let enabled: Bool = Settings.shared.isAutoLogAppEventsEnabled
             result(enabled)
             
@@ -98,6 +128,12 @@ class FacebookAuth: NSObject {
         tracking: LoginTracking,
         nonce: String?
     ) {
+        // Idempotent (`hasInitializeBeenCalled`). Must run before
+        // `_DomainHandler` and `LoginConfiguration`, which validate that the
+        // SDK is configured.
+        ApplicationDelegate.shared.initializeSDK()
+        Self.isSdkInitialized = true
+
         let isOK = setPendingResult(methodName: "login", flutterResult: flutterResult)
         if !isOK {
             return
@@ -195,6 +231,14 @@ class FacebookAuth: NSObject {
         }
     }
     
+    private static func sdkNotInitializedError() -> FlutterError {
+        FlutterError(
+            code: "sdk_not_initialized",
+            message: "The Facebook SDK has not been initialized.",
+            details: nil
+        )
+    }
+
     // sends a error response to the client
     private func sendErrorToClient(result: FlutterResult, errorCode: String, message: String) {
         result(FlutterError(code: errorCode, message: message, details: nil))

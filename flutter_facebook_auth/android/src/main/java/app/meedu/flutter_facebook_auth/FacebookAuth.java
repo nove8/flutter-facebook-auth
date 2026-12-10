@@ -1,11 +1,13 @@
 package app.meedu.flutter_facebook_auth;
 
 import android.app.Activity;
+import android.content.Context;
 import android.os.Bundle;
 
 import com.facebook.AccessToken;
 import com.facebook.AuthenticationToken;
 import com.facebook.CallbackManager;
+import com.facebook.FacebookSdk;
 import com.facebook.GraphRequest;
 import com.facebook.GraphResponse;
 import com.facebook.LoginStatusCallback;
@@ -22,14 +24,21 @@ import java.util.List;
 import io.flutter.plugin.common.MethodChannel;
 
 public class FacebookAuth {
-  private final LoginManager loginManager;
+  private LoginManager loginManager;
+  private final CallbackManager callbackManager;
   FacebookLoginResultDelegate resultDelegate;
+  private Context applicationContext;
+  private String requestedLoginBehavior;
 
   FacebookAuth() {
-    loginManager = LoginManager.getInstance();
-    CallbackManager callbackManager = CallbackManager.Factory.create();
+    // CallbackManager does not touch the SDK. LoginManager does, so it is
+    // created on the first login or expressLogin, after initialization.
+    callbackManager = CallbackManager.Factory.create();
     resultDelegate = new FacebookLoginResultDelegate(callbackManager);
-    loginManager.registerCallback(callbackManager, resultDelegate);
+  }
+
+  void setApplicationContext(Context applicationContext) {
+    this.applicationContext = applicationContext;
   }
 
   /**
@@ -41,17 +50,23 @@ public class FacebookAuth {
    * @param result flutter method channel result to send the response to the client
    */
   void login(Activity activity, List<String> permissions, String nonce, MethodChannel.Result result) {
+    if (!ensureSdkInitialized(result)) {
+      return;
+    }
+    final LoginManager manager = ensureLoginManager();
+    applyLoginBehavior(manager, requestedLoginBehavior);
+
     final boolean hasPreviousSession = AccessToken.getCurrentAccessToken() != null;
     if (hasPreviousSession) {
-      loginManager.logOut();
+      manager.logOut();
     }
     final boolean isOk = resultDelegate.setPendingResult(result);
     if (isOk) {
       if (nonce != null && !nonce.isEmpty()) {
         LoginConfiguration configuration = new LoginConfiguration(permissions, nonce);
-        loginManager.logIn(activity, configuration);
+        manager.logIn(activity, configuration);
       } else {
-        loginManager.logIn(activity, permissions);
+        manager.logIn(activity, permissions);
       }
     }
   }
@@ -62,29 +77,9 @@ public class FacebookAuth {
    * @param behavior string that defines the ui type for login
    */
   public void setLoginBehavior(String behavior) {
-    LoginBehavior loginBehavior;
-    switch (behavior) {
-      case "NATIVE_ONLY":
-        loginBehavior = LoginBehavior.NATIVE_ONLY;
-        break;
-      case "KATANA_ONLY":
-        loginBehavior = LoginBehavior.KATANA_ONLY;
-        break;
-      case "DIALOG_ONLY":
-        loginBehavior = LoginBehavior.DIALOG_ONLY;
-        break;
-      case "DEVICE_AUTH":
-        loginBehavior = LoginBehavior.DEVICE_AUTH;
-        break;
-      case "WEB_ONLY":
-        loginBehavior =  LoginBehavior.WEB_ONLY;
-        break;
-        
-      default:
-        loginBehavior = LoginBehavior.NATIVE_WITH_FALLBACK;
-    }
-
-    loginManager.setLoginBehavior(loginBehavior);
+    // Applied after the SDK is initialized and the manager exists. Calling
+    // LoginManager before that can reach an uninitialized SDK.
+    requestedLoginBehavior = behavior;
   }
 
   /**
@@ -93,6 +88,10 @@ public class FacebookAuth {
    * @param result flutter method channel result to send the response to the client
    */
   public void getAccessToken(MethodChannel.Result result) {
+    if (!FacebookSdk.isInitialized()) {
+      result.success(null);
+      return;
+    }
     AccessToken accessToken = AccessToken.getCurrentAccessToken();
     boolean isLoggedIn = accessToken != null && !accessToken.isExpired();
     if (isLoggedIn) {
@@ -109,9 +108,13 @@ public class FacebookAuth {
    * @param result flutter method channel result to send the response to the client
    */
   void logOut(MethodChannel.Result result) {
+    if (!FacebookSdk.isInitialized()) {
+      result.success(null);
+      return;
+    }
     final boolean hasPreviousSession = AccessToken.getCurrentAccessToken() != null;
     if (hasPreviousSession) {
-      loginManager.logOut();
+      ensureLoginManager().logOut();
     }
     result.success(null);
   }
@@ -123,7 +126,10 @@ public class FacebookAuth {
    * @param result flutter method channel result to send the response to the client
    */
   void expressLogin(Activity activity, final MethodChannel.Result result) {
-    LoginManager.getInstance()
+    if (!ensureSdkInitialized(result)) {
+      return;
+    }
+    ensureLoginManager()
         .retrieveLoginStatus(
             activity,
             new LoginStatusCallback() {
@@ -157,6 +163,13 @@ public class FacebookAuth {
    * @param result flutter method channel result to send the response to the client
    */
   public void getUserData(String fields, final MethodChannel.Result result) {
+    if (!FacebookSdk.isInitialized()) {
+      result.error(
+          "sdk_not_initialized",
+          "The Facebook SDK has not been initialized.",
+          null);
+      return;
+    }
     GraphRequest request =
         GraphRequest.newMeRequest(
             AccessToken.getCurrentAccessToken(),
@@ -196,5 +209,75 @@ public class FacebookAuth {
       map.put("authenticationToken", authenticationToken.getToken());
     }
     return map;
+  }
+
+  // `sdkInitialize` is deprecated only because the SDK normally calls it itself
+  // from FacebookInitProvider. It is the supported way to initialize manually
+  // when that provider has been removed.
+  @SuppressWarnings("deprecation")
+  private boolean ensureSdkInitialized(MethodChannel.Result result) {
+    if (!FacebookSdk.isInitialized()) {
+      if (applicationContext == null) {
+        result.error(
+            "FAILED",
+            "could not initialize the SDK: Android context is missing",
+            null);
+        return false;
+      }
+      try {
+        FacebookSdk.sdkInitialize(applicationContext);
+      } catch (Exception e) {
+        // sdkInitialize marks the SDK initialized before its last steps, so a
+        // late failure can leave a usable SDK. Only a still-uninitialized SDK
+        // is an error.
+        if (!FacebookSdk.isInitialized()) {
+          result.error("FAILED", e.getMessage(), null);
+          return false;
+        }
+      }
+    }
+
+    // Do not call FacebookSdk.setAutoInitEnabled(true). That flag is persisted
+    // and UserSettingsManager prefers the stored value over the manifest, so
+    // one login would turn auto-init back on for every later launch.
+    FacebookSdk.fullyInitialize();
+    return true;
+  }
+
+  private LoginManager ensureLoginManager() {
+    if (loginManager == null) {
+      loginManager = LoginManager.getInstance();
+      loginManager.registerCallback(callbackManager, resultDelegate);
+    }
+    return loginManager;
+  }
+
+  private static void applyLoginBehavior(LoginManager manager, String behavior) {
+    if (behavior == null) {
+      behavior = "NATIVE_WITH_FALLBACK";
+    }
+    LoginBehavior loginBehavior;
+    switch (behavior) {
+      case "NATIVE_ONLY":
+        loginBehavior = LoginBehavior.NATIVE_ONLY;
+        break;
+      case "KATANA_ONLY":
+        loginBehavior = LoginBehavior.KATANA_ONLY;
+        break;
+      case "DIALOG_ONLY":
+        loginBehavior = LoginBehavior.DIALOG_ONLY;
+        break;
+      case "DEVICE_AUTH":
+        loginBehavior = LoginBehavior.DEVICE_AUTH;
+        break;
+      case "WEB_ONLY":
+        loginBehavior = LoginBehavior.WEB_ONLY;
+        break;
+
+      default:
+        loginBehavior = LoginBehavior.NATIVE_WITH_FALLBACK;
+    }
+
+    manager.setLoginBehavior(loginBehavior);
   }
 }

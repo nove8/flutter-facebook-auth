@@ -21,7 +21,7 @@
 | Platform | Supported | SDK / Underlying Technology | Requirements |
 | :--- | :---: | :--- | :--- |
 | **Android** | ✅ | Native Facebook Android SDK | `minSdkVersion 21` (Android 5.0+) |
-| **iOS** | ✅ | Native Facebook iOS SDK (v18.x) | iOS 13.0+, Supports Limited & Classic Login |
+| **iOS** | ✅ | Native Facebook iOS SDK (v19.x) | iOS 15.0+, Supports Limited & Classic Login |
 | **Web** | ✅ | Facebook JavaScript SDK | HTTPS or `localhost` |
 | **macOS** | ✅ | Embedded Web OAuth (`WKWebView`) | macOS 10.15+, Keychain Sharing enabled |
 | **Windows** | ✅ | Microsoft Edge WebView2 | Windows 10/11 |
@@ -154,18 +154,29 @@ flutter pub add flutter_facebook_auth
    ```
    *(For Google Play Console releases, obtain the SHA-1 from **App Integrity > App Signing** and convert it to Base64).*
 
+5. **Defer initialization until login** (optional). The Facebook SDK otherwise starts at process launch through `FacebookInitProvider`. To keep it uninitialized until `login` or `expressLogin`, remove that provider:
+   ```xml
+   <provider
+       android:name="com.facebook.internal.FacebookInitProvider"
+       android:authorities="${applicationId}.FacebookInitProvider"
+       tools:node="remove" />
+   ```
+   Add `xmlns:tools="http://schemas.android.com/tools"` on the `<manifest>` element. This plugin then calls `sdkInitialize` and `fullyInitialize` when login starts. It does not call `setAutoInitEnabled(true)`: that flag is stored and would turn auto-init back on at the next launch.
+
+   Until the SDK is initialized, `accessToken` and `logOut` return null, and `getUserData` fails with `sdk_not_initialized`.
+
 </details>
 
 <details open>
 <summary><b>🍎 iOS Setup</b></summary>
 
 1. **Minimum Deployment Target**:
-   Requires **iOS 13.0** or higher.
+   Requires **iOS 15.0** or higher.
    In `ios/Podfile`:
    ```ruby
-   platform :ios, '13.0'
+   platform :ios, '15.0'
    ```
-   In Xcode: select **Runner > Deployment Info > Minimum Deployments** and set to `13.0`.
+   In Xcode: select **Runner > Deployment Info > Minimum Deployments** and set to `15.0`.
 
 2. **Configure `ios/Runner/Info.plist`**:
    Open `ios/Runner/Info.plist` as source code and add the following keys inside `<dict>`:
@@ -195,6 +206,13 @@ flutter pub add flutter_facebook_auth
    <key>NSUserTrackingUsageDescription</key>
    <string>This identifier will be used to deliver personalized ads and content.</string>
    ```
+
+3. **Defer initialization until login** (optional). If `FacebookAutoInitEnabled` is absent, the SDK is initialized from `application:didFinishLaunchingWithOptions:`. Set it to false to wait until `login`:
+   ```xml
+   <key>FacebookAutoInitEnabled</key>
+   <false/>
+   ```
+   `login` calls `initializeSDK()` before starting the Facebook UI. Until then, `accessToken` and `logOut` return null, and `getUserData` fails with `sdk_not_initialized`. URL callbacks are not forwarded to the SDK before that either.
 
 </details>
 

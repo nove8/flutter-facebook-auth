@@ -1,3 +1,8 @@
+## 7.3.3-nove8
+- Update the Facebook iOS SDK to 19.x (`FBSDKLoginKit ~> 19.0`) and the Facebook Android SDK to 19.x (`facebook-login:[19.0,20.0)`). iOS deployment target is now 15.0.
+- Defer SDK initialization. On iOS the SDK starts from `didFinishLaunching` only when `FacebookAutoInitEnabled` is missing or true. Set that key to false to keep the SDK uninitialized until `login`, which calls `initializeSDK()`. On Android, removing `FacebookInitProvider` keeps the SDK uninitialized until `login` or `expressLogin`, which call `sdkInitialize` and `fullyInitialize` without persisting `AutoInitEnabled`.
+- Before initialization, `getAccessToken` and `logOut` return null and do not touch the SDK. `getUserData` (and the iOS auto-log methods) fail with `sdk_not_initialized`.
+
 ## 7.3.3
 - Bump `facebook_auth_desktop` constraint to `^2.3.1` to support `flutter_secure_storage` `^11.0.0`.
 - Update minimum Dart SDK to `>=3.8.0`.
